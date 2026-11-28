@@ -296,3 +296,37 @@ class InfoRoutingTests(unittest.TestCase):
         with patch("psutil.sensors_battery") as battery:
             self.core.handle_command("what is a battery")
         battery.assert_not_called()
+
+
+class WindowSwitchRoutingTests(unittest.TestCase):
+    LISTING = "0x04600003  0 Navigator.firefox-esr  kali Mozilla Firefox\n"
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.home = Path(self.temp.name)
+        self.core = TIRIASCore(
+            home=self.home,
+            audit_path=self.home / "audit.log",
+            speech=QuietSpeech(),
+            voice_input=QuietVoice(),
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_switch_to_firefox_goes_through_gateway(self):
+        calls = []
+
+        def fake_run(command):
+            calls.append(command)
+            return self.LISTING if command[:2] == ["wmctrl", "-lx"] else ""
+
+        with patch("tirias.skill_system.system_skills._run", fake_run):
+            _, text = self.core.handle_command("switch to firefox")
+        self.assertIn(["wmctrl", "-i", "-a", "0x04600003"], calls)
+        self.assertEqual(text, "Switched to Mozilla Firefox.")
+
+    def test_missing_window_is_reported(self):
+        with patch("tirias.skill_system.system_skills._run", return_value=self.LISTING):
+            _, text = self.core.handle_command("switch to mousepad")
+        self.assertIn("No open window matches", text)

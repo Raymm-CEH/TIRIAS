@@ -30,6 +30,7 @@ from tirias.skill_system.system_skills import BrightnessSkill, MediaSkill, Volum
 from tirias.skill_system.web_skill import WebSearchSkill, parse_search_request
 from tirias.skill_system.window_skill import WindowSkill, find_active_window, parse_window_request
 from tirias.skill_system.info_phrases import parse_info_request
+from tirias.skill_system.window_switch_skill import WindowSwitchSkill, parse_switch_request
 from tirias.skill_system.info_skills import ScreenshotSkill, SystemInfoSkill
 from tirias.skill_system.gateway import SkillGateway
 from tirias.skill_system.manager import SkillManager
@@ -361,6 +362,7 @@ class TIRIASCore:
             WindowSkill(),
             SystemInfoSkill(disk_path=self.home),
             ScreenshotSkill(self.home / "Pictures" / "TIRIAS-Screenshots"),
+            WindowSwitchSkill(),
         ):
             registered, errors = skill_manager.register_skill(extra_skill)
             extra_id = extra_skill.manifest.skill_id
@@ -671,6 +673,12 @@ class TIRIASCore:
 
         if parse_window_request(command):
             return True, self.request_close_window()
+
+        switch_target = parse_switch_request(command)
+        if switch_target is not None:
+            return True, self._system_via_gateway(
+                "window_switch", "switch_window", {"name": switch_target}
+            )
 
         system_request = parse_system_request(command) or parse_info_request(command)
         if system_request is not None:
