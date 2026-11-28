@@ -330,3 +330,53 @@ class WindowSwitchRoutingTests(unittest.TestCase):
         with patch("tirias.skill_system.system_skills._run", return_value=self.LISTING):
             _, text = self.core.handle_command("switch to mousepad")
         self.assertIn("No open window matches", text)
+
+
+class FakeIntentRouter:
+    def __init__(self, intent=None):
+        self.intent = intent
+        self.calls = []
+
+    def propose(self, text):
+        self.calls.append(text)
+        return self.intent
+
+
+class NaturalLanguageRoutingTests(unittest.TestCase):
+    def make_core(self, router):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        home = Path(self.temp.name)
+        return TIRIASCore(
+            home=home,
+            audit_path=home / "audit.log",
+            speech=QuietSpeech(),
+            voice_input=QuietVoice(),
+            intent_router=router,
+        )
+
+    def test_proposal_runs_through_the_gateway(self):
+        from tirias.intent import parse_intent_reply
+        router = FakeIntentRouter(parse_intent_reply('{"intent": "volume_change", "args": {"delta": 10}}'))
+        core = self.make_core(router)
+        with patch("tirias.skill_system.system_skills._run", return_value="") as run:
+            _, text = core.handle_command("it is way too quiet in here")
+        run.assert_any_call(["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "10%+"])
+        self.assertEqual(text, "Volume up.")
+        self.assertEqual(router.calls, ["it is way too quiet in here"])
+
+    def test_fixed_phrases_never_consult_the_model(self):
+        router = FakeIntentRouter()
+        core = self.make_core(router)
+        core.handle_command("what time is it")
+        self.assertEqual(router.calls, [])
+
+    def test_unknown_text_is_offered_to_the_router_once(self):
+        router = FakeIntentRouter(None)
+        core = self.make_core(router)
+        core.handle_command("tell me something interesting about volcanoes")
+        self.assertEqual(len(router.calls), 1)
+
+    def test_router_is_off_by_default(self):
+        core = self.make_core(None)
+        self.assertIsNone(core.intent_router)

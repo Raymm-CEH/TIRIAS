@@ -24,8 +24,10 @@ import openwakeword
 import sounddevice as sd
 from openwakeword.model import Model
 
-from main import TIRIASCore, VoiceInputError, dispatch_voice_transcript
+from main import (CANCEL_ALIASES, CONFIRM_ALIASES, TIRIASCore, VoiceInputError,
+                  dispatch_voice_transcript, normalize)
 from tirias.conversation import ConversationEngine
+from tirias.intent import make_intent_router
 from tirias.providers.fallback import FallbackProvider
 from tirias.providers.ollama_provider import OllamaProvider
 from tirias.providers.openai_provider import OpenAIProvider
@@ -47,7 +49,7 @@ def build_core():
     conversation = ConversationEngine(
         provider=FallbackProvider([OllamaProvider(), OpenAIProvider()])
     )
-    return TIRIASCore(conversation=conversation)
+    return TIRIASCore(conversation=conversation, intent_router=make_intent_router())
 
 
 def open_stream(device):
@@ -99,7 +101,7 @@ def make_cue_file(tones):
 
 
 def play_cue(path):
-    player = shutil.which("aplay") or shutil.which("paplay")
+    player = shutil.which("paplay") or shutil.which("pw-play") or shutil.which("aplay")
     if not path or not player:
         return
     command = [player] + (["-q"] if player.endswith("aplay") else []) + [path]
@@ -168,6 +170,32 @@ def run(args):
                 core.speak_response(text)  # blocking; the mic is closed meanwhile
                 if not keep:
                     return
+                if core.pending:
+                    # She just asked a yes/no question: listen once for the answer, no wake word.
+                    notify("Say yes or cancel.")
+                    play_cue(listen_cue)
+                    try:
+                        follow_up_transcript = core.voice_input.listen_once()
+                    except VoiceInputError as exc:
+                        print(exc)
+                        follow_up_transcript = ""
+                    answer = normalize(follow_up_transcript or "")
+                    if answer.startswith("please "):
+                        answer = answer[7:]
+                    print(f'You said: "{follow_up_transcript}"')
+                    if answer in CONFIRM_ALIASES or answer in CANCEL_ALIASES:
+                        keep, text = dispatch_voice_transcript(core, follow_up_transcript)
+                    else:
+                        core.pending = None
+                        core.audit("cancelled_pending_action")
+                        play_cue(giveup_cue)
+                        keep = True
+                        text = ("I didn't hear a yes, so I cancelled it."
+                                if answer else "I didn't hear an answer, so I cancelled it.")
+                    print(f"TIRIAS > {text}")
+                    core.speak_response(text)
+                    if not keep:
+                        return
 
         model = load_model(args.model)  # fresh detector state after every wake
         time.sleep(args.cooldown)

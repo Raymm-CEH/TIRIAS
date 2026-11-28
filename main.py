@@ -9,6 +9,7 @@ from tirias.local_model import LocalGGUFModel
 from tirias.memory import LocalMemory
 from pathlib import Path
 from tirias.conversation import ConversationEngine
+from tirias.intent import make_intent_router
 from tirias.providers.fallback import FallbackProvider
 from tirias.providers.ollama_provider import OllamaProvider
 from tirias.providers.openai_provider import OpenAIProvider
@@ -332,7 +333,7 @@ def normalize(text: str) -> str:
 
 
 class TIRIASCore:
-    def __init__(self, home=None, audit_path=None, speech=None, voice_input=None, model=None, memory_path=None, conversation=None):
+    def __init__(self, home=None, audit_path=None, speech=None, voice_input=None, model=None, memory_path=None, conversation=None, intent_router=None):
         self.home = Path(home or Path.home()).expanduser().resolve()
         self.current_dir = self.home
         self.workspace = self.home / "TIRIAS-Workspace"
@@ -345,6 +346,7 @@ class TIRIASCore:
         self.memory = LocalMemory(memory_path or state_dir / "memory.sqlite3")
         self.intelligence = IntelligenceEngine(model=model if model is not None else LocalGGUFModel())
         self.conversation = conversation
+        self.intent_router = intent_router
         self.executor = Executor(self)
         skill_manager = SkillManager()
         registered, errors = skill_manager.register_skill(ApplicationSkill())
@@ -414,6 +416,15 @@ class TIRIASCore:
             self.audit(f"confirmed_action skill={payload['skill']} action={payload['action']} via=gateway")
             return result.message[len("Done: "):]
         return f"I couldn't do that: {result.message}"
+
+    def _run_intent(self, intent):
+        """Run an Intent the model proposed. Everything goes through the same gateway paths."""
+        route = intent.route
+        if route[0] == "launch":
+            return self.launch(route[1])
+        if route[0] == "gateway":
+            return self._system_via_gateway(route[1], route[2], route[3])
+        return None
 
     def _system_via_gateway(self, skill_id, action, arguments):
         result = self.gateway.request(skill_id, action, arguments)
@@ -692,6 +703,15 @@ class TIRIASCore:
         if folder_name is not None:
             return True, self.request_folder(folder_name)
 
+        # Natural language: the local model may only PROPOSE a menu action. The gateway still decides.
+        if self.intent_router is not None:
+            intent = self.intent_router.propose(command)
+            if intent is not None:
+                self.audit(f"intent_proposed name={intent.name}")
+                intent_response = self._run_intent(intent)
+                if intent_response:
+                    return True, intent_response
+
         # Offline intelligence is a fallback after all legacy safety-critical routes.
         # The model can select only an allowlisted goal; it cannot supply commands.
         plan = self.intelligence.understand(c, context=self.context.render())
@@ -763,7 +783,7 @@ def main():
     conversation = ConversationEngine(
         provider=FallbackProvider([OllamaProvider(), OpenAIProvider()])
     )
-    tirias = TIRIASCore(conversation=conversation)
+    tirias = TIRIASCore(conversation=conversation, intent_router=make_intent_router())
     print(
         f"TIRIAS Core {VERSION}\nNatural-language commands with optional voice input/output. "
         "Type 'help' for examples.\n"
