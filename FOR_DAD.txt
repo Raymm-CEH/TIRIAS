@@ -1,0 +1,24 @@
+TIRIAS - a first look
+=====================
+
+Tirias is a voice assistant for the computer that I (Raymond) am building.
+You say "hey jarvis", then a command like "turn the volume up" or "take a screenshot",
+and it does it. The thinking part runs on the computer itself.
+
+IMPORTANT: this will NOT run on Windows yet. It is built for Linux.
+Please do not try to install it. This zip is only so you can see what I made.
+
+What is inside
+  tirias/      the main program code
+  tests/       automatic checks that the code works
+  scripts/     helper scripts (Linux only)
+  main.py      the typed version
+  wake_listener.py   the voice version
+
+You can ignore all of that. What I need from you is answers to these questions:
+  1. What do you do on your computer most days?
+  2. What takes the longest or annoys you the most?
+  3. Would you rather talk to the computer, or press a button or shortcut?
+  4. How much memory does your laptop have? (Settings > System > About > Installed RAM)
+
+If it could really help you, I will make a Windows version and set it up with you.
