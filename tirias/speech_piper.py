@@ -7,7 +7,7 @@ from pathlib import Path
 
 from main import SpeechOutput
 
-VOICE = "en_US-lessac-medium"
+VOICE = "en_US-amy-medium"
 VOICE_DIR = Path(__file__).resolve().parents[1] / "models" / "piper"  # git-ignored
 
 
@@ -18,7 +18,7 @@ class PiperSpeechOutput(SpeechOutput):
         super().__init__(**kwargs)
         self.piper_voice = voice
         self.voice_dir = Path(voice_dir)
-        self.player = shutil.which("aplay") or shutil.which("paplay")
+        self.player = shutil.which("paplay") or shutil.which("pw-play") or shutil.which("aplay")
         self.piper_ready = (
             (self.voice_dir / f"{voice}.onnx").is_file() and self.player is not None
         )
@@ -39,9 +39,9 @@ class PiperSpeechOutput(SpeechOutput):
                 if done.returncode != 0 or not out.is_file():
                     return False
                 command = [self.player] + (["-q"] if self.player.endswith("aplay") else [])
-                subprocess.run(command + [str(out)], stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=60, check=False)
-            return True
+                played = subprocess.run(command + [str(out)], stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL, timeout=60, check=False)
+            return played.returncode == 0
         except (OSError, subprocess.SubprocessError):
             return False
 
@@ -52,4 +52,5 @@ class PiperSpeechOutput(SpeechOutput):
             return True
         if not self.binary:
             return False
+        print("(Piper voice failed; using the eSpeak fallback voice)", file=sys.stderr)
         return super().speak(text)

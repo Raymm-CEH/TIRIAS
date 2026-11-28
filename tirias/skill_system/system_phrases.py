@@ -11,6 +11,9 @@ _MEDIA_NOUN = r"(?: music| song| video| playback| media)?"
 def _clean(text):
     text = re.sub(r"[.!?,]+", " ", str(text).casefold())
     text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\bhows\b", "how's", text)
+    text = re.sub(r"\bwhats\b", "what's", text)
+    text = re.sub(r"^(?:(?:yo|hey|ok|okay|so|um|uh|well|tirias|jarvis) )+", "", text)
     text = re.sub(r"^(?:please |can you |could you |would you )+", "", text)
     return re.sub(r" please$", "", text)
 

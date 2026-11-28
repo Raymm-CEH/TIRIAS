@@ -258,3 +258,41 @@ class WindowConfirmationTests(unittest.TestCase):
             _, text = self.core.handle_command("close this window")
         self.assertIn("running in", text)
         self.assertIsNone(self.core.pending)
+
+
+class InfoRoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.home = Path(self.temp.name)
+        self.core = TIRIASCore(
+            home=self.home,
+            audit_path=self.home / "audit.log",
+            speech=QuietSpeech(),
+            voice_input=QuietVoice(),
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_battery_question_goes_through_gateway(self):
+        from types import SimpleNamespace
+        battery = SimpleNamespace(percent=80, power_plugged=True, secsleft=-2)
+        with patch("psutil.sensors_battery", return_value=battery):
+            _, text = self.core.handle_command("how's the battery")
+        self.assertEqual(text, "Battery is at 80 percent and plugged in.")
+
+    def test_screenshot_is_saved_in_the_screenshot_folder(self):
+        def fake_run(command):
+            Path(command[1]).write_bytes(b"png")
+            return ""
+
+        with patch("tirias.skill_system.system_skills._run", fake_run):
+            _, text = self.core.handle_command("take a screenshot")
+        shots = list((self.home / "Pictures" / "TIRIAS-Screenshots").glob("tirias-*.png"))
+        self.assertEqual(len(shots), 1)
+        self.assertIn("Screenshot saved", text)
+
+    def test_plain_question_is_not_a_status_request(self):
+        with patch("psutil.sensors_battery") as battery:
+            self.core.handle_command("what is a battery")
+        battery.assert_not_called()

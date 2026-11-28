@@ -29,6 +29,8 @@ from tirias.skill_system.system_phrases import parse_system_request
 from tirias.skill_system.system_skills import BrightnessSkill, MediaSkill, VolumeSkill
 from tirias.skill_system.web_skill import WebSearchSkill, parse_search_request
 from tirias.skill_system.window_skill import WindowSkill, find_active_window, parse_window_request
+from tirias.skill_system.info_phrases import parse_info_request
+from tirias.skill_system.info_skills import ScreenshotSkill, SystemInfoSkill
 from tirias.skill_system.gateway import SkillGateway
 from tirias.skill_system.manager import SkillManager
 
@@ -357,6 +359,8 @@ class TIRIASCore:
             VolumeSkill(),
             BrightnessSkill(),
             WindowSkill(),
+            SystemInfoSkill(disk_path=self.home),
+            ScreenshotSkill(self.home / "Pictures" / "TIRIAS-Screenshots"),
         ):
             registered, errors = skill_manager.register_skill(extra_skill)
             extra_id = extra_skill.manifest.skill_id
@@ -366,7 +370,7 @@ class TIRIASCore:
             skill_manager,
             granted_permissions=(
                 "applications.launch", "network.read", "files.read", "desktop.interact",
-                "system.manage", "windows.control",
+                "system.manage", "windows.control", "system.read",
             ),
             audit_path=self.audit_path.with_name("gateway-audit.log"),
         )
@@ -668,7 +672,7 @@ class TIRIASCore:
         if parse_window_request(command):
             return True, self.request_close_window()
 
-        system_request = parse_system_request(command)
+        system_request = parse_system_request(command) or parse_info_request(command)
         if system_request is not None:
             return True, self._system_via_gateway(*system_request)
 
