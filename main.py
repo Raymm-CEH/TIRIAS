@@ -783,6 +783,11 @@ class TIRIASCore:
         if result.message.startswith("Done: "):
             self.audit(f"feature_action skill={skill_id} action={action} via=gateway")
             return result.message[len("Done: "):]
+        if result.message.startswith("Launch request sent"):
+            self.audit(f"feature_action skill={skill_id} action={action} via=gateway")
+            return f"Opening {result.message.split(': ', 1)[-1].rstrip('.')}."
+        if result.message.startswith("Failed: "):
+            return f"I couldn't do that: {result.message[len('Failed: '):]}"
         return f"I couldn't do that: {result.message}"
 
     def handle_command(self, raw):
