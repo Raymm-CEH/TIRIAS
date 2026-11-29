@@ -13,7 +13,7 @@ sleep "${TIRIAS_START_DELAY:-8}"           # let the desktop and sound system fi
 fails=0
 while true; do
     started=$(date +%s)
-    ./.venv/bin/python wake_listener.py --stt whisper "$@" >> "$LOG" 2>&1
+    ./.venv/bin/python "${TIRIAS_LISTENER:-listen_loop.py}" --stt whisper "$@" >> "$LOG" 2>&1
     code=$?
     [[ $code -eq 0 ]] && exit 0            # a clean exit means you said goodbye
     ran=$(( $(date +%s) - started ))

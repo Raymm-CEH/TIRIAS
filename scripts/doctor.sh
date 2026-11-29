@@ -28,4 +28,4 @@ if [[ "$changes" -eq 0 ]]; then ok "working tree clean"; else warn "$changes unc
 echo; echo "Tests"; "$PY" -m pytest -q 2>&1 | tail -3
 echo; echo "Autostart"
 [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/tirias.desktop" ]] && ok "autostart installed" || warn "autostart not installed (bash scripts/install_autostart.sh)"
-pgrep -f wake_listener.py >/dev/null && ok "listener is running" || echo "  [--]   listener not running"
+pgrep -f "wake_listener.py|listen_loop.py" >/dev/null && ok "listener is running" || echo "  [--]   listener not running"
