@@ -695,6 +695,10 @@ class TIRIASCore:
         if system_request is not None:
             return True, self._system_via_gateway(*system_request)
 
+        feature_request = self._find_request(self._feature_rules, command)
+        if feature_request is not None:
+            return True, self._feature_via_gateway(*feature_request)
+
         search_query = parse_search_request(command)
         if search_query is not None:
             return True, self._search_via_gateway(search_query)
@@ -738,7 +742,51 @@ class TIRIASCore:
         return True, "I don't recognize that request yet. Try 'help'. For safety, I never execute arbitrary terminal text."
 
 
+    def _ensure_features(self):
+        """Load the drop-in feature modules the first time they are needed."""
+        if getattr(self, "_features_ready", False):
+            return
+        self._features_ready = True
+        self._feature_rules = []
+        self._find_request = lambda rules, text: None
+        self.feature_problems = []
+        try:
+            from tirias.features import GRANTABLE, compile_rules, find_request, load_features
+            features, problems = load_features(self)
+            self.feature_problems.extend(problems)
+            for feature in features:
+                usable = True
+                for skill in feature.skills:
+                    ok, errors = self.gateway.add_skill(skill, GRANTABLE)
+                    if not ok:
+                        self.feature_problems.append(f"{skill.manifest.skill_id}: {errors}")
+                        usable = False
+                if usable:
+                    self._feature_rules.extend(compile_rules([feature]))
+            self._find_request = find_request
+        except Exception as error:
+            self.feature_problems.append(str(error))
+        for problem in self.feature_problems:
+            self.audit(f"feature_load_problem {problem}")
+
+    def _feature_via_gateway(self, skill_id, action, arguments):
+        result = self.gateway.request(skill_id, action, arguments)
+        if result.needs_confirmation:
+            self.pending = ("gateway", {
+                "skill": skill_id, "action": action, "arguments": arguments,
+                "expires": time.monotonic() + 30,
+            })
+            return f"{result.message} Say 'yes' to confirm or 'cancel' to discard it."
+        if not result.allowed:
+            self.audit(f"gateway_denied skill={skill_id} action={action}")
+            return f"I couldn't do that: {result.message}"
+        if result.message.startswith("Done: "):
+            self.audit(f"feature_action skill={skill_id} action={action} via=gateway")
+            return result.message[len("Done: "):]
+        return f"I couldn't do that: {result.message}"
+
     def handle_command(self, raw):
+        self._ensure_features()
         """Handle one request, retain bounded context, and safely route unknown phrasing."""
         keep_running, response = self._handle_command(raw)
         if isinstance(raw, str) and raw.strip():

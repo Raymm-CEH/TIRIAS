@@ -84,6 +84,17 @@ class SkillGateway:
         self._record("allowed", skill_id, action, arguments)
         return GatewayResult(True, str(output))
 
+    def add_skill(self, skill, grantable=()):
+        """Register and enable a skill; grant only the permissions that policy allows."""
+        ok, errors = self._manager.register_skill(skill)
+        if not ok:
+            return False, errors
+        skill_id = skill.manifest.skill_id
+        if not self._manager.enable_skill(skill_id):
+            return False, [f"Could not enable {skill_id}."]
+        self._granted = self._granted | (frozenset(skill.manifest.permissions) & frozenset(grantable))
+        return True, []
+
     def _deny(self, skill_id, action, arguments, reason) -> GatewayResult:
         self._record("denied", skill_id, action, arguments, reason)
         return GatewayResult(False, f"Denied: {reason}.")
