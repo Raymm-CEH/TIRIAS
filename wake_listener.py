@@ -107,7 +107,7 @@ def play_cue(path):
     player = shutil.which("paplay") or shutil.which("pw-play") or shutil.which("aplay")
     if not path or not player:
         return
-    command = [player] + (["-q"] if player.endswith("aplay") else []) + [path]
+    command = [player] + (["-q"] if os.path.basename(player) == "aplay" else []) + [path]
     try:
         subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=5, check=False)

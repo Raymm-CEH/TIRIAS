@@ -38,7 +38,7 @@ class PiperSpeechOutput(SpeechOutput):
                 )
                 if done.returncode != 0 or not out.is_file():
                     return False
-                command = [self.player] + (["-q"] if self.player.endswith("aplay") else [])
+                command = [self.player] + (["-q"] if Path(self.player).name == "aplay" else [])
                 played = subprocess.run(command + [str(out)], stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL, timeout=60, check=False)
             return played.returncode == 0
