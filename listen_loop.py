@@ -127,6 +127,11 @@ class Cues:
         self.plays_sound = sound
         self._listen = make_cue_file([(660, 0.09), (880, 0.09)]) if sound else None
         self._giveup = make_cue_file([(440, 0.12), (330, 0.14)]) if sound else None
+        self._ready = make_cue_file([(523, 0.09), (659, 0.09), (784, 0.16)]) if sound else None
+
+    def ready(self):
+        notify("TIRIAS is listening. Say 'hey jarvis'.")
+        play_cue(self._ready)
 
     def wake(self):
         notify("Listening...")
@@ -194,14 +199,16 @@ def main():
         trace, trace_path = make_trace()
         print(f"Tracing what she hears to {trace_path} (text only, no audio).")
 
+    cues = Cues(args.cue == "beep")
     listener = Listener(
         core, stream, detector, transcriber, settings,
         dispatch=dispatch_voice_transcript, yes_words=CONFIRM_ALIASES, no_words=CANCEL_ALIASES,
-        cues=Cues(args.cue == "beep"), trace=trace,
+        cues=cues, trace=trace,
     )
     mode = "DRY RUN (nothing is executed)" if settings.dry_run else "live"
     print(f"Listening [{mode}]: wake score {settings.threshold}, {settings.frames} frames, "
           f"voice filter {args.vad}. Say the wake word. Ctrl+C to stop.")
+    cues.ready()
     try:
         return listener.run()
     except KeyboardInterrupt:
