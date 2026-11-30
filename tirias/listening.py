@@ -179,6 +179,10 @@ def settings_for(sensitivity="normal", **overrides):
     return ListenSettings(**values)
 
 
+QUIT_PHRASES = frozenset({"quit", "exit", "goodbye", "good bye", "bye", "close tirias",
+                          "shut down tirias", "stop tirias"})
+
+
 class NoCues:
     plays_sound = False
 
@@ -194,7 +198,7 @@ class NoCues:
 
 class Listener:
     def __init__(self, core, stream, detector, transcriber, settings=None, *, dispatch,
-                 yes_words=(), no_words=(), cues=None, sleep=time.sleep, log=print, trace=None):
+                 yes_words=(), no_words=(), cues=None, sleep=time.sleep, log=print, trace=None, voice_quit=True):
         self.core = core
         self.stream = stream
         self.detector = detector
@@ -207,6 +211,7 @@ class Listener:
         self.sleep = sleep
         self.log = log
         self.trace = trace
+        self.voice_quit = voice_quit
         self.noise = NoiseFloor(minimum=self.settings.min_level)
 
     def run(self):
@@ -272,8 +277,10 @@ class Listener:
                 return None
 
     def _hear(self, audio):
+        started = time.monotonic()
         try:
             transcript = self.transcriber.transcribe(audio)
+            self.log(f"[timing] recognise {time.monotonic() - started:.1f}s for {transcript.seconds:.1f}s of audio")
         except Exception as error:
             self.log(f"Speech recognition failed: {error}")
             self._trace("error", reason=str(error))
@@ -294,7 +301,14 @@ class Listener:
         self.log(f'You said: "{text}"')
         if self.settings.dry_run:
             return OK
+        if not self.voice_quit and _plain(text).removeprefix("please ") in QUIT_PHRASES:
+            reply = "I'll keep listening. To switch me off, run the stop script."
+            self.log(f"TIRIAS > {reply}")
+            self._say(reply)
+            return OK
+        started = time.monotonic()
         keep, response = self.dispatch(self.core, text)
+        self.log(f"[timing] command {time.monotonic() - started:.1f}s")
         self.log(f"TIRIAS > {response}")
         self._say(response)
         if not keep:
@@ -337,10 +351,12 @@ class Listener:
         return False
 
     def _say(self, text):
+        spoke_at = time.monotonic()
         try:
             self.core.speak_response(text)
         except Exception as error:
             self.log(f"(speech failed: {error})")
+        self.log(f"[timing] speak {time.monotonic() - spoke_at:.1f}s")
         self.sleep(self.settings.post_speech_ms / 1000)
         self.stream.flush()
 

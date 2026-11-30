@@ -333,3 +333,14 @@ def test_follow_up_command_needs_no_wake_word():
         [heard("volume up"), heard("pause")], follow_up=6.0)
     listener.run()
     assert core.commands == ["volume up", "pause"]
+
+
+def test_spoken_goodbye_does_not_stop_the_listener_when_disabled():
+    core, cues = FakeCore(), FakeCues()
+    listener = Listener(core, FakeStream(WAKE + utterance()), FakeDetector([0.9, 0.9]),
+                        FakeTranscriber(heard("Goodbye.")), ListenSettings(),
+                        dispatch=lambda c, t: c.handle_command(t), cues=cues,
+                        sleep=lambda s: None, log=lambda m: None, voice_quit=False)
+    assert listener.run() == 0
+    assert core.commands == []
+    assert core.spoken == ["I'll keep listening. To switch me off, run the stop script."]

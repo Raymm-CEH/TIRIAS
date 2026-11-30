@@ -27,9 +27,13 @@ done
 fails=0
 while true; do
     started=$(date +%s)
-    ./.venv/bin/python "${TIRIAS_LISTENER:-listen_loop.py}" --stt whisper "${OPTIONS[@]}" "$@" >> "$LOG" 2>&1
+    ./.venv/bin/python "${TIRIAS_LISTENER:-wake_listener.py}" --stt whisper "${OPTIONS[@]}" "$@" >> "$LOG" 2>&1
     code=$?
-    [[ $code -eq 0 ]] && exit 0            # a clean exit means you said goodbye
+    if [[ $code -eq 0 ]]; then
+        echo "$(date '+%F %T') listener stopped cleanly; starting again in 3 seconds" >> "$LOG"
+        sleep 3
+        continue
+    fi
     ran=$(( $(date +%s) - started ))
     if [[ $ran -gt 60 ]]; then fails=0; else fails=$((fails + 1)); fi
     if [[ $fails -ge 5 ]]; then

@@ -33,6 +33,7 @@ from tirias.providers.ollama_provider import OllamaProvider
 from tirias.providers.openai_provider import OpenAIProvider
 
 FRAME = 1280  # 80 ms at 16 kHz
+DEBUG = os.environ.get("TIRIAS_DEBUG") == "1"
 DEFAULT_MODEL = os.path.join(
     os.path.dirname(openwakeword.__file__), "resources", "models", "hey_jarvis_v0.1.onnx"
 )
@@ -77,6 +78,8 @@ def wait_for_wake(stream, factor, model, threshold, consecutive):
             audio = audio.reshape(-1, factor).astype(np.float32).mean(axis=1).astype(np.int16)
         score = max(model.predict(audio).values())
         streak = streak + 1 if score >= threshold else 0
+        if DEBUG and score >= 0.2:
+            print(f"  score {score:.2f} streak {streak}", flush=True)
         if streak >= consecutive:
             return score
 
@@ -112,13 +115,27 @@ def play_cue(path):
         pass
 
 
-def notify(message):
-    if not shutil.which("notify-send"):
+_NOTIFY_ID = None
+
+
+def notify(message, timeout=8000):
+    """Show a popup. Each new one replaces the last, so they never pile up."""
+    global _NOTIFY_ID
+    exe = shutil.which("notify-send")
+    if not exe:
         return
+    text = " ".join(str(message).split())[:250]
     try:
-        subprocess.Popen(["notify-send", "-t", "3000", "TIRIAS", message],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError:
+        command = [exe, "-a", "TIRIAS", "-t", str(timeout), "-p"]
+        if _NOTIFY_ID:
+            command += ["-r", _NOTIFY_ID]
+        done = subprocess.run(command + ["TIRIAS", text], capture_output=True, text=True, timeout=3)
+        if done.returncode == 0 and done.stdout.strip().isdigit():
+            _NOTIFY_ID = done.stdout.strip()
+            return
+        subprocess.run([exe, "-a", "TIRIAS", "-t", str(timeout), "TIRIAS", text],
+                       capture_output=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
         pass
 
 
@@ -135,6 +152,24 @@ def run(args):
         print("Speech: Piper voice." if speech.piper_ready
               else "Speech: Piper voice not found; using eSpeak NG.")
         core.speech = speech
+    # Popups: what she heard, and what she did.
+    _listen_once = core.voice_input.listen_once
+
+    def _listen_with_popup():
+        heard = _listen_once()
+        if heard:
+            notify(f'Heard: "{heard}"', 5000)
+        return heard
+
+    core.voice_input.listen_once = _listen_with_popup
+    _speak = core.speak_response
+
+    def _speak_with_popup(response):
+        notify(response, 6000)
+        return _speak(response)
+
+    core.speak_response = _speak_with_popup
+    notify("TIRIAS is on. Say 'hey jarvis' and wait for the popup.", 10000)
     print(core.voice_input.status())
     model = load_model(args.model)
     mode = "DRY RUN (nothing is executed)" if args.dry_run else "live"
@@ -149,7 +184,7 @@ def run(args):
             stream.close()
 
         print(f"\nWake word heard (score {score:.2f}). Listening for your command...")
-        notify("Listening...")
+        notify("Listening... say your command now", 9000)
         play_cue(listen_cue)  # blocking and short, so it is over before capture starts
         try:
             transcript = core.voice_input.listen_once()
@@ -213,7 +248,7 @@ def main():
     parser.add_argument("--stt", choices=["vosk", "whisper"], default="vosk",
                         help="speech recognizer for the command after the wake word")
     parser.add_argument("--whisper-model", default="base.en", help="tiny.en, base.en or small.en")
-    parser.add_argument("--cue", choices=["beep", "none"], default="beep",
+    parser.add_argument("--cue", choices=["beep", "none"], default="none",
                         help="chime when the wake word is heard")
     parser.add_argument("--dry-run", action="store_true", help="print what was heard; run nothing")
     args = parser.parse_args()

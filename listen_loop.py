@@ -203,7 +203,7 @@ def main():
     listener = Listener(
         core, stream, detector, transcriber, settings,
         dispatch=dispatch_voice_transcript, yes_words=CONFIRM_ALIASES, no_words=CANCEL_ALIASES,
-        cues=cues, trace=trace,
+        cues=cues, trace=trace, voice_quit=False,
     )
     mode = "DRY RUN (nothing is executed)" if settings.dry_run else "live"
     print(f"Listening [{mode}]: wake score {settings.threshold}, {settings.frames} frames, "
