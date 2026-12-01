@@ -19,7 +19,7 @@ from pathlib import Path
 
 from main import SpeechOutput
 
-DEFAULTS = {"voice": "en_GB-northern_english_male-medium", "speed": 1.0}
+DEFAULTS = {"voice": "en_GB-northern_english_male-medium", "speed": 1.0, "style": "plain"}
 FALLBACK_VOICE = "en_US-amy-medium"
 VOICE_DIR = Path(__file__).resolve().parents[1] / "models" / "piper"
 _NAME = re.compile(r"^[A-Za-z0-9_.-]{1,60}$")
@@ -50,6 +50,8 @@ def load_config(path=None):
     speed = data.get("speed")
     if isinstance(speed, (int, float)) and not isinstance(speed, bool):
         config["speed"] = min(1.6, max(0.7, float(speed)))
+    if data.get("style") in ("plain", "butler"):
+        config["style"] = data["style"]
     return config
 
 
@@ -72,6 +74,13 @@ class ButlerSpeech(SpeechOutput):
         if self.piper_ready:
             self.available = True
             self.enabled = True
+
+    def _styled(self, text):
+        if self.config.get("style") != "butler":
+            return text
+        from tirias.butler_style import butlerize
+        self._style_count = getattr(self, "_style_count", 0) + 1
+        return butlerize(text, self._style_count)
 
     def _pick_voice(self):
         for name in (self.config["voice"], FALLBACK_VOICE):
@@ -131,6 +140,7 @@ class ButlerSpeech(SpeechOutput):
     def speak(self, text):
         if not self.enabled or not self.available or not str(text).strip():
             return False
+        text = self._styled(text)
         started = time.monotonic()
         if self.piper_ready:
             reason = self._speak_piper(self.prepare_text(text))

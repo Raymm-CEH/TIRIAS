@@ -154,3 +154,20 @@ def test_aplay_is_given_the_quiet_flag(tmp_path):
     runner = FakeRunner()
     make(tmp_path, runner, players=("aplay",)).speak("hello")
     assert runner.calls[1][:2] == ["/usr/bin/aplay", "-q"]
+
+
+def test_butler_style_is_spoken_only_when_switched_on(tmp_path):
+    runner = FakeRunner()
+    make(tmp_path, runner, config={"voice": "v", "speed": 1.0, "style": "butler"}).speak("Volume up.")
+    assert runner.inputs[0].startswith("Certainly, sir. Volume up.") or runner.inputs[0].startswith("Very good, sir. Volume up.")
+    plain = FakeRunner()
+    make(tmp_path, plain, config={"voice": "v", "speed": 1.0}).speak("Volume up.")
+    assert plain.inputs[0] == "Volume up."
+
+
+def test_style_setting_is_validated(tmp_path):
+    import json
+    (tmp_path / "c.json").write_text(json.dumps({"style": "pirate"}))
+    assert load_config(tmp_path / "c.json")["style"] == "plain"
+    (tmp_path / "c.json").write_text(json.dumps({"style": "butler"}))
+    assert load_config(tmp_path / "c.json")["style"] == "butler"
