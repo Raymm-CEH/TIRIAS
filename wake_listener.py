@@ -147,9 +147,9 @@ def run(args):
         from tirias.voice_whisper import WhisperVoiceInput
         core.voice_input = WhisperVoiceInput(model_name=args.whisper_model, device=args.device)
     if args.tts == "piper":
-        from tirias.speech_piper import PiperSpeechOutput
-        speech = PiperSpeechOutput()
-        print("Speech: Piper voice." if speech.piper_ready
+        from tirias.voice_engine import make_speech
+        speech = make_speech()
+        print(f"Speech: {getattr(speech, 'voice', None) or 'Piper voice'}." if speech.piper_ready
               else "Speech: Piper voice not found; using eSpeak NG.")
         core.speech = speech
     # Popups: what she heard, and what she did.
