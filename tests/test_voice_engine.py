@@ -45,7 +45,7 @@ def test_config_defaults_when_missing(tmp_path):
 
 def test_config_reads_voice_and_speed(tmp_path):
     (tmp_path / "c.json").write_text('{"voice": "en_GB-alan-medium", "speed": 1.2}')
-    assert load_config(tmp_path / "c.json") == {"voice": "en_GB-alan-medium", "speed": 1.2}
+    assert load_config(tmp_path / "c.json") == {"voice": "en_GB-alan-medium", "speed": 1.2, "style": "plain"}
 
 
 @pytest.mark.parametrize("voice", ["../../etc/passwd", "a b", "", 5, "x" * 61])

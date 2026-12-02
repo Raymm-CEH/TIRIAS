@@ -139,6 +139,12 @@ def notify(message, timeout=8000):
         pass
 
 
+def greeting_text(hour):
+    """A butler's greeting that fits the time of day."""
+    part = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
+    return f"Good {part}, sir. TIRIAS is at your service."
+
+
 def run(args):
     core = build_core()
     listen_cue = make_cue_file([(660, 0.09), (880, 0.09)]) if args.cue == "beep" else None
@@ -174,6 +180,8 @@ def run(args):
     model = load_model(args.model)
     mode = "DRY RUN (nothing is executed)" if args.dry_run else "live"
     print(f"Wake listener ready [{mode}]. Say the wake word. Ctrl+C to stop.")
+    if args.greeting == "butler" and not args.dry_run:
+        core.speak_response(greeting_text(time.localtime().tm_hour))
 
     while True:
         stream, factor = open_stream(args.device)
@@ -250,6 +258,8 @@ def main():
     parser.add_argument("--whisper-model", default="base.en", help="tiny.en, base.en or small.en")
     parser.add_argument("--cue", choices=["beep", "none"], default="none",
                         help="chime when the wake word is heard")
+    parser.add_argument("--greeting", choices=["butler", "none"], default="butler",
+                        help="spoken greeting when TIRIAS starts")
     parser.add_argument("--dry-run", action="store_true", help="print what was heard; run nothing")
     args = parser.parse_args()
     if args.device is not None:
