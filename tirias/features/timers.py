@@ -17,6 +17,7 @@ class TimerSkill(FeatureSkill):
     DESCRIPTION = "Run timers and spoken reminders while TIRIAS is running."
     PERMISSION = "desktop.interact"
     MAX_ACTIVE = 20
+    PRIVATE = ("start_timer",)
     SCHEMAS = {
         "start_timer": {
             "type": "object",

@@ -32,12 +32,14 @@ class Feature:
 class FeatureSkill(_SystemSkill):
     """A skill whose actions are methods named _do_<action>. List risky actions in SENSITIVE."""
     SENSITIVE = ()
+    PRIVATE = ()
     QUESTIONS = {}
 
     def action_specs(self) -> dict:
         return {
             action: ActionSpec(permission=self.PERMISSION, schema=schema,
-                               sensitive=action in self.SENSITIVE)
+                               sensitive=action in self.SENSITIVE,
+                               private_args=action in self.PRIVATE)
             for action, schema in self.SCHEMAS.items()
         }
 

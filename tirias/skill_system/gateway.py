@@ -26,6 +26,7 @@ class SkillGateway:
         self._granted = frozenset(granted_permissions)
         self._confirm = confirm or (lambda prompt: False)  # no confirmer = deny
         self._audit_path = Path(audit_path) if audit_path else None
+        self._private = set()
 
     def request(self, skill_id, action, arguments, confirmed=False) -> GatewayResult:
         skill = self._manager.get_enabled_skill(skill_id)
@@ -93,7 +94,21 @@ class SkillGateway:
         if not self._manager.enable_skill(skill_id):
             return False, [f"Could not enable {skill_id}."]
         self._granted = self._granted | (frozenset(skill.manifest.permissions) & frozenset(grantable))
+        getter = getattr(skill, "action_specs", None)
+        try:
+            specs = getter() if callable(getter) else {}
+        except Exception:
+            specs = {}
+        for action_name, spec in specs.items():
+            if getattr(spec, "private_args", False):
+                self._private.add((skill_id, action_name))
         return True, []
+
+    def _is_private(self, skill_id, action):
+        try:
+            return (skill_id, action) in self._private
+        except TypeError:
+            return False
 
     def _deny(self, skill_id, action, arguments, reason) -> GatewayResult:
         self._record("denied", skill_id, action, arguments, reason)
@@ -107,8 +122,8 @@ class SkillGateway:
             "outcome": outcome,
             "skill": str(skill_id)[:80],
             "action": str(action)[:80],
-            "arguments": repr(arguments)[:200],
-            "reason": reason,
+            "arguments": "<hidden>" if self._is_private(skill_id, action) else repr(arguments)[:200],
+            "reason": "<hidden>" if (self._is_private(skill_id, action) and reason.startswith("invalid arguments")) else reason,
         }
         try:
             self._audit_path.parent.mkdir(parents=True, exist_ok=True)

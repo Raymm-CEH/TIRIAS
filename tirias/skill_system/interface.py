@@ -40,3 +40,4 @@ class ActionSpec:
     permission: str
     schema: dict
     sensitive: bool = False
+    private_args: bool = False

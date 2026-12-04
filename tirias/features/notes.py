@@ -25,6 +25,7 @@ class NotesSkill(FeatureSkill):
         "finish_task": int_schema("number", 1, 200),
     }
     SENSITIVE = ("clear_notes",)
+    PRIVATE = ("add_note", "add_task")
     QUESTIONS = {"clear_notes": "Delete all of your saved notes?"}
 
     def __init__(self, directory, now=None):

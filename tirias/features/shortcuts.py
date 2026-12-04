@@ -37,6 +37,7 @@ class WebShortcutsSkill(FeatureSkill):
     NAME = "Web Shortcuts"
     DESCRIPTION = "Open well-known websites and searches in the approved browser."
     PERMISSION = "network.read"
+    PRIVATE = ("search_site", "directions", "weather")
     SCHEMAS = {
         "open_site": {
             "type": "object",

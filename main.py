@@ -821,13 +821,6 @@ class TIRIASCore:
             key = match.group(1).strip()
             value = self.memory.recall(key)
             return f"For {key}, I have saved: {value}" if value is not None else f"I don't have a saved memory for {key}."
-        match = re.fullmatch(r"(?:please )?forget (.{1,80})", c)
-        if match:
-            key = match.group(1).strip()
-            removed = self.memory.forget(key)
-            if removed:
-                self.audit("explicit_memory_deleted")
-            return f"Forgot the saved entry for {key}." if removed else f"No saved entry exists for {key}."
         return None
 
 

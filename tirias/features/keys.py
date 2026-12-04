@@ -49,6 +49,8 @@ class KeyboardSkill(FeatureSkill):
         "type_text": text_schema("text", 300),
     }
 
+    PRIVATE = ("type_text",)
+
     def _guard(self):
         window_class = self._run(["xdotool", "getactivewindow", "getwindowclassname"]).strip().casefold()
         if not window_class:
