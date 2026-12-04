@@ -31,6 +31,9 @@ FRIENDLY = {
     ("control_center", "*"): "opened the control center",
     ("memory", "*"): "handled your memory",
     ("briefing", "*"): "gave you a briefing",
+    ("reminders", "*"): "handled a reminder",
+    ("routines", "*"): "ran a routine",
+    ("file_access", "*"): "looked for a file",
     ("activity", "*"): "reported on my own activity",
 }
 

@@ -147,6 +147,10 @@ def greeting_text(hour):
 
 def run(args):
     core = build_core()
+    core.start_background_tasks()
+    import threading
+    from tirias.intent import warm_up
+    threading.Thread(target=warm_up, daemon=True).start()
     listen_cue = make_cue_file([(660, 0.09), (880, 0.09)]) if args.cue == "beep" else None
     giveup_cue = make_cue_file([(440, 0.12), (330, 0.14)]) if args.cue == "beep" else None
     if args.stt == "whisper":
