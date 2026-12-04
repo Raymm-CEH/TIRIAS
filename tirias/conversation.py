@@ -57,7 +57,23 @@ PERSONALITY:
 Calm, intelligent, thoughtful, practical and dependable.
 """
 
+    def _apply_personality(self):
+        """Use ~/.config/tirias/personality.md as the chat personality when it exists."""
+        import os
+        from pathlib import Path
+
+        default = getattr(self, "_default_instructions", None)
+        if default is None:
+            default = self._default_instructions = self.instructions
+        base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+        try:
+            text = (Path(base) / "tirias" / "personality.md").read_text(encoding="utf-8").strip()
+        except OSError:
+            text = ""
+        self.instructions = text if 0 < len(text) <= 8000 else default
+
     def respond(self, message, context=""):
+        self._apply_personality()
         if not isinstance(message, str) or not message.strip():
             raise ValueError("Message cannot be empty.")
 
