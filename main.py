@@ -9,7 +9,7 @@ from tirias.local_model import LocalGGUFModel
 from tirias.memory import LocalMemory
 from pathlib import Path
 from tirias.conversation import ConversationEngine
-from tirias.intent import make_intent_router
+from tirias.intent import looks_like_question, make_intent_router
 from tirias.providers.fallback import FallbackProvider
 from tirias.providers.ollama_provider import OllamaProvider
 from tirias.providers.openai_provider import OpenAIProvider
@@ -708,7 +708,7 @@ class TIRIASCore:
             return True, self.request_folder(folder_name)
 
         # Natural language: the local model may only PROPOSE a menu action. The gateway still decides.
-        if self.intent_router is not None:
+        if self.intent_router is not None and not looks_like_question(command):
             intent = self.intent_router.propose(command)
             if intent is not None:
                 self.audit(f"intent_proposed name={intent.name}")
@@ -741,6 +741,15 @@ class TIRIASCore:
 
         return True, "I don't recognize that request yet. Try 'help'. For safety, I never execute arbitrary terminal text."
 
+
+    def start_background_tasks(self):
+        """Start features that watch the clock (reminders). The listener calls this; tests do not."""
+        self._ensure_features()
+        for watcher in list(getattr(self, "background_watchers", [])):
+            try:
+                watcher.start()
+            except Exception as error:
+                self.audit(f"background_task_failed {error}")
 
     def _ensure_features(self):
         """Load the drop-in feature modules the first time they are needed."""
@@ -830,6 +839,7 @@ def main():
         provider=FallbackProvider([OllamaProvider(), OpenAIProvider()])
     )
     tirias = TIRIASCore(conversation=conversation, intent_router=make_intent_router())
+    tirias.start_background_tasks()
     print(
         f"TIRIAS Core {VERSION}\nNatural-language commands with optional voice input/output. "
         "Type 'help' for examples.\n"

@@ -32,7 +32,7 @@ class OllamaProvider:
                     {"role": "user", "content": message},
                 ],
                 options={"temperature": 0.2, "num_ctx": 2048},
-                keep_alive="2m",  # unload after idle to free RAM for voice
+                keep_alive=os.getenv("TIRIAS_KEEP_ALIVE", "15m"),
             )
             answer = response["message"]["content"]
         except Exception as exc:

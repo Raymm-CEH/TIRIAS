@@ -187,12 +187,39 @@ class IntentRouter:
                           {"role": "user", "content": text.strip()}],
                 format="json",
                 options={"temperature": 0, "num_ctx": 2048},
-                keep_alive="2m",
+                keep_alive=os.getenv("TIRIAS_KEEP_ALIVE", "15m"),
             )
             raw = response["message"]["content"]
         except Exception:
             return None
         return parse_intent_reply(raw)
+
+
+_QUESTION = re.compile(
+    r"^\s*(?:who|whom|whose|what|when|where|why|how|which|explain|define|describe|tell me|"
+    r"do you know|is there|are there|is it|are you)\b",
+    re.IGNORECASE,
+)
+
+
+def looks_like_question(text):
+    """True for ordinary questions, which never need the action menu (saves a slow model call)."""
+    return bool(_QUESTION.match(str(text or "")))
+
+
+def warm_up(model=None):
+    """Load the local model into memory in the background so the first request is not slow."""
+    if os.environ.get("TIRIAS_WARMUP", "1").strip() == "0":
+        return False
+    try:
+        import ollama
+
+        client = ollama.Client(host=os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434"), timeout=60.0)
+        name = model or os.getenv("TIRIAS_INTENT_MODEL") or os.getenv("TIRIAS_OLLAMA_MODEL", "qwen2.5:1.5b")
+        client.chat(model=name, messages=[], keep_alive=os.getenv("TIRIAS_KEEP_ALIVE", "15m"))
+        return True
+    except Exception:
+        return False
 
 
 def make_intent_router():
