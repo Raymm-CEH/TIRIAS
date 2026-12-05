@@ -1,137 +1,279 @@
 #!/usr/bin/env python3
-"""TIRIAS v0.7 opt-in wake phrase listener using local Vosk recognition.
+"""TIRIAS wake-word voice loop: wake word -> listen -> command router -> spoken reply.
 
-This is a software wake-phrase prototype, not a dedicated low-power wake-word model.
-It continuously processes microphone audio locally while running. Audio is not saved.
+Run from the project folder with the .venv active:
+    python wake_listener.py --dry-run     # hear and print only, execute nothing
+    python wake_listener.py               # full loop
+    python wake_listener.py --model path/to/tirias.onnx   # custom wake word later
+
+Audio stays in memory. The wake-word microphone stream is closed while Tirias listens
+for a command and while it speaks, so it can never trigger on its own voice.
 """
-from __future__ import annotations
-
-import json
-import re
+import argparse
+import atexit
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
-from pathlib import Path
+import wave
 
-from main import TIRIASCore, VoiceInput, VoiceInputError, dispatch_voice_transcript
+import numpy as np
+import openwakeword
+import sounddevice as sd
+from openwakeword.model import Model
 
-WAKE_PHRASES = ("hey tirias", "hey tirias", "okay tirias", "ok tirias")
+from main import (CANCEL_ALIASES, CONFIRM_ALIASES, TIRIASCore, VoiceInputError,
+                  dispatch_voice_transcript, normalize)
+from tirias.conversation import ConversationEngine
+from tirias.intent import make_intent_router
+from tirias.providers.fallback import FallbackProvider
+from tirias.providers.ollama_provider import OllamaProvider
+from tirias.providers.openai_provider import OpenAIProvider
+
+FRAME = 1280  # 80 ms at 16 kHz
+DEBUG = os.environ.get("TIRIAS_DEBUG") == "1"
+DEFAULT_MODEL = os.path.join(
+    os.path.dirname(openwakeword.__file__), "resources", "models", "hey_jarvis_v0.1.onnx"
+)
 
 
-def clean(text: str) -> str:
-    return re.sub(r"\s+", " ", text.casefold()).strip(" .,!?\t\n")
-
-
-def split_wake_phrase(text: str):
-    """Return (wake_detected, words_after_wake_phrase)."""
-    normalized = clean(text)
-    for phrase in WAKE_PHRASES:
-        pos = normalized.find(phrase)
-        if pos >= 0:
-            return True, normalized[pos + len(phrase):].strip(" .,!?\t\n")
-    return False, ""
-
-
-def main() -> int:
-    voice = VoiceInput()
-    if not voice.ready:
-        print(voice.status())
-        print("Run 'bash setup_voice.sh' from this project folder first.")
-        return 2
-
+def load_model(path):
     try:
-        import sounddevice as sd
-        from vosk import KaldiRecognizer, Model, SetLogLevel
-    except Exception as exc:
-        print(f"Wake listener dependencies unavailable: {exc}")
-        print("Run 'bash setup_voice.sh' from this project folder.")
-        return 2
+        return Model(wakeword_model_paths=[path])
+    except TypeError:
+        return Model(wakeword_model_paths=[path], inference_framework="onnx")
 
-    SetLogLevel(-1)
-    try:
-        model = Model(str(voice.model_path))
-    except Exception as exc:
-        print(f"Couldn't load the local Vosk model: {exc}")
-        return 2
 
-    core = TIRIASCore(voice_input=voice)
-    import numpy as np
-    from scipy.signal import resample_poly
-    capture_rate = 48000
-    recognizer = KaldiRecognizer(model, 16000)
-    import queue
-    audio_queue = queue.Queue(maxsize=64)
+def build_core():
+    conversation = ConversationEngine(
+        provider=FallbackProvider([OllamaProvider(), OpenAIProvider()])
+    )
+    return TIRIASCore(conversation=conversation, intent_router=make_intent_router())
 
-    def callback(indata, frames, time_info, status):
+
+def open_stream(device):
+    for rate in (16000, 48000):
+        factor = rate // 16000
         try:
-            audio_queue.put_nowait(bytes(indata))
-        except queue.Full:
-            pass
+            stream = sd.InputStream(
+                samplerate=rate, channels=1, dtype="int16",
+                blocksize=FRAME * factor, device=device,
+            )
+            stream.start()
+            return stream, factor
+        except Exception as err:
+            last_error = err
+    raise SystemExit(f"Could not open the microphone: {last_error}")
 
-    print("TIRIAS v0.7 — Wake phrase prototype")
-    print("Listening locally for 'Hey TIRIAS'. Say the wake phrase, then a command.")
-    print("Example: 'Hey TIRIAS' (pause), then 'What time is it?'")
-    print("Microphone is active until you press Ctrl+C. No audio is saved.")
-    core.speak_response("Wake phrase listener is active. Say Hey TIRIAS when you need me.")
-    armed_until = 0.0
-    armed_seconds = 8.0
 
+def wait_for_wake(stream, factor, model, threshold, consecutive):
+    """Block until the score stays at or above the threshold for N frames in a row."""
+    streak = 0
+    while True:
+        data, _ = stream.read(FRAME * factor)
+        audio = data[:, 0]
+        if factor > 1:
+            audio = audio.reshape(-1, factor).astype(np.float32).mean(axis=1).astype(np.int16)
+        score = max(model.predict(audio).values())
+        streak = streak + 1 if score >= threshold else 0
+        if DEBUG and score >= 0.2:
+            print(f"  score {score:.2f} streak {streak}", flush=True)
+        if streak >= consecutive:
+            return score
+
+
+def make_cue_file(tones):
+    """Write a short chime (list of (Hz, seconds)) to a temp WAV file; return its path."""
+    rate = 16000
+    parts = []
+    for freq, seconds in tones:
+        t = np.linspace(0, seconds, int(rate * seconds), endpoint=False)
+        parts.append(np.sin(2 * np.pi * freq * t) * np.hanning(t.size) * 0.4)
+    pcm = (np.concatenate(parts) * 32767).astype(np.int16)
+    handle = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+    handle.close()
+    with wave.open(handle.name, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(pcm.tobytes())
+    atexit.register(lambda path=handle.name: os.path.exists(path) and os.remove(path))
+    return handle.name
+
+
+def play_cue(path):
+    player = shutil.which("paplay") or shutil.which("pw-play") or shutil.which("aplay")
+    if not path or not player:
+        return
+    command = [player] + (["-q"] if os.path.basename(player) == "aplay" else []) + [path]
     try:
-        with sd.RawInputStream(device=0, samplerate=capture_rate, blocksize=12000,
-                               dtype="int16", channels=1, callback=callback):
-            while True:
-                try:
-                    chunk = audio_queue.get(timeout=0.5)
-                except queue.Empty:
-                    if armed_until and time.monotonic() > armed_until:
-                        armed_until = 0.0
-                        print("Wake session expired. Say 'Hey TIRIAS' to try again.")
-                    continue
+        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
-                audio = np.frombuffer(chunk, dtype=np.int16)
-                audio = resample_poly(audio, 1, 3).astype(np.int16)
-                chunk = audio.tobytes()
-                if not recognizer.AcceptWaveform(chunk):
-                    continue
-                result = json.loads(recognizer.Result())
-                transcript = clean(str(result.get("text", "")))
-                if not transcript:
-                    continue
 
-                if armed_until and time.monotonic() <= armed_until:
-                    print(f"You > {transcript}")
-                    keep_running, response = dispatch_voice_transcript(core, transcript)
-                    print(f"TIRIAS > {response}\n")
-                    core.speak_response(response)
-                    armed_until = 0.0
-                    recognizer.Reset()
-                    if not keep_running:
-                        return 0
-                    continue
+_NOTIFY_ID = None
 
-                detected, trailing = split_wake_phrase(transcript)
-                if detected:
-                    print("Wake phrase detected.")
-                    if trailing:
-                        print(f"You > {trailing}")
-                        keep_running, response = dispatch_voice_transcript(core, trailing)
-                        print(f"TIRIAS > {response}\n")
-                        core.speak_response(response)
-                        if not keep_running:
-                            return 0
+
+def notify(message, timeout=8000):
+    """Show a popup. Each new one replaces the last, so they never pile up."""
+    global _NOTIFY_ID
+    exe = shutil.which("notify-send")
+    if not exe:
+        return
+    text = " ".join(str(message).split())[:250]
+    try:
+        command = [exe, "-a", "TIRIAS", "-t", str(timeout), "-p"]
+        if _NOTIFY_ID:
+            command += ["-r", _NOTIFY_ID]
+        done = subprocess.run(command + ["TIRIAS", text], capture_output=True, text=True, timeout=3)
+        if done.returncode == 0 and done.stdout.strip().isdigit():
+            _NOTIFY_ID = done.stdout.strip()
+            return
+        subprocess.run([exe, "-a", "TIRIAS", "-t", str(timeout), "TIRIAS", text],
+                       capture_output=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def greeting_text(hour):
+    """A butler's greeting that fits the time of day."""
+    part = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
+    return f"Good {part}, sir. TIRIAS is at your service."
+
+
+def run(args):
+    core = build_core()
+    core.start_background_tasks()
+    import threading
+    from tirias.intent import warm_up
+    threading.Thread(target=warm_up, daemon=True).start()
+    listen_cue = make_cue_file([(660, 0.09), (880, 0.09)]) if args.cue == "beep" else None
+    giveup_cue = make_cue_file([(440, 0.12), (330, 0.14)]) if args.cue == "beep" else None
+    if args.stt == "whisper":
+        from tirias.voice_whisper import WhisperVoiceInput
+        core.voice_input = WhisperVoiceInput(model_name=args.whisper_model, device=args.device)
+    if args.tts == "piper":
+        from tirias.voice_engine import make_speech
+        speech = make_speech()
+        print(f"Speech: {getattr(speech, 'voice', None) or 'Piper voice'}." if speech.piper_ready
+              else "Speech: Piper voice not found; using eSpeak NG.")
+        core.speech = speech
+    # Popups: what she heard, and what she did.
+    _listen_once = core.voice_input.listen_once
+
+    def _listen_with_popup():
+        heard = _listen_once()
+        if heard:
+            notify(f'Heard: "{heard}"', 5000)
+        return heard
+
+    core.voice_input.listen_once = _listen_with_popup
+    _speak = core.speak_response
+
+    def _speak_with_popup(response):
+        notify(response, 6000)
+        return _speak(response)
+
+    core.speak_response = _speak_with_popup
+    notify("TIRIAS is on. Say 'hey jarvis' and wait for the popup.", 10000)
+    print(core.voice_input.status())
+    model = load_model(args.model)
+    mode = "DRY RUN (nothing is executed)" if args.dry_run else "live"
+    print(f"Wake listener ready [{mode}]. Say the wake word. Ctrl+C to stop.")
+    if args.greeting == "butler" and not args.dry_run:
+        core.speak_response(greeting_text(time.localtime().tm_hour))
+
+    while True:
+        stream, factor = open_stream(args.device)
+        try:
+            score = wait_for_wake(stream, factor, model, args.threshold, args.frames)
+        finally:
+            stream.stop()
+            stream.close()
+
+        print(f"\nWake word heard (score {score:.2f}). Listening for your command...")
+        notify("Listening... say your command now", 9000)
+        play_cue(listen_cue)  # blocking and short, so it is over before capture starts
+        try:
+            transcript = core.voice_input.listen_once()
+        except VoiceInputError as exc:
+            print(exc)
+            transcript = ""
+            time.sleep(2)
+
+        if not transcript:
+            print("(no command heard)")
+            notify("Didn't catch a command.")
+            play_cue(giveup_cue)
+        else:
+            print(f'You said: "{transcript}"')
+            if not args.dry_run:
+                keep, text = dispatch_voice_transcript(core, transcript)
+                print(f"TIRIAS > {text}")
+                core.speak_response(text)  # blocking; the mic is closed meanwhile
+                if not keep:
+                    return
+                if core.pending:
+                    # She just asked a yes/no question: listen once for the answer, no wake word.
+                    notify("Say yes or cancel.")
+                    play_cue(listen_cue)
+                    try:
+                        follow_up_transcript = core.voice_input.listen_once()
+                    except VoiceInputError as exc:
+                        print(exc)
+                        follow_up_transcript = ""
+                    answer = normalize(follow_up_transcript or "")
+                    if answer.startswith("please "):
+                        answer = answer[7:]
+                    print(f'You said: "{follow_up_transcript}"')
+                    if answer in CONFIRM_ALIASES or answer in CANCEL_ALIASES:
+                        keep, text = dispatch_voice_transcript(core, follow_up_transcript)
                     else:
-                        armed_until = time.monotonic() + armed_seconds
-                        print(f"I'm listening for your command for {int(armed_seconds)} seconds…")
-                        core.speak_response("Yes? I'm listening.")
-                recognizer.Reset()
+                        core.pending = None
+                        core.audit("cancelled_pending_action")
+                        play_cue(giveup_cue)
+                        keep = True
+                        text = ("I didn't hear a yes, so I cancelled it."
+                                if answer else "I didn't hear an answer, so I cancelled it.")
+                    print(f"TIRIAS > {text}")
+                    core.speak_response(text)
+                    if not keep:
+                        return
+
+        model = load_model(args.model)  # fresh detector state after every wake
+        time.sleep(args.cooldown)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="TIRIAS wake-word voice loop")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="wake word .onnx file")
+    parser.add_argument("--device", default=None, help="input device number")
+    parser.add_argument("--threshold", type=float, default=0.6)
+    parser.add_argument("--frames", type=int, default=2, help="consecutive frames needed")
+    parser.add_argument("--cooldown", type=float, default=2.0, help="seconds to ignore after a wake")
+    parser.add_argument("--tts", choices=["piper", "espeak"], default="piper",
+                        help="voice for spoken replies")
+    parser.add_argument("--stt", choices=["vosk", "whisper"], default="vosk",
+                        help="speech recognizer for the command after the wake word")
+    parser.add_argument("--whisper-model", default="base.en", help="tiny.en, base.en or small.en")
+    parser.add_argument("--cue", choices=["beep", "none"], default="none",
+                        help="chime when the wake word is heard")
+    parser.add_argument("--greeting", choices=["butler", "none"], default="butler",
+                        help="spoken greeting when TIRIAS starts")
+    parser.add_argument("--dry-run", action="store_true", help="print what was heard; run nothing")
+    args = parser.parse_args()
+    if args.device is not None:
+        args.device = int(args.device)
+    try:
+        run(args)
     except KeyboardInterrupt:
-        print("\nTIRIAS wake listener stopped. Microphone released.")
-        core.speak_response("Wake listener stopped.")
-        return 0
-    except Exception as exc:
-        print(f"Wake listener error: {exc}")
-        print("Check 'voice devices' and your desktop microphone permissions.")
-        return 1
+        print("\nStopped.")
+    return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())
