@@ -21,6 +21,8 @@ CATALOG = {
     "routines": ("routines", ["work mode", "list my routines"]),
     "power": ("power and locking", ["lock the screen", "put the computer to sleep", "shut down the computer"]),
     "extras": ("everyday extras", ["flip a coin", "roll two dice", "tell me a joke", "what day is it", "how long has my laptop been on"]),
+    "online": ("online lookups and the world clock", ["what's the weather in Mombasa", "what is 100 dollars in shillings", "what time is it in Tokyo", "turn on live lookups"]),
+    "reader": ("reading your screen and clipboard", ["what's on my screen", "read my screen", "what did I copy", "summarize my clipboard"]),
     "briefing": ("briefings and activity reports", ["good morning", "what did you do today", "what was the last thing you did"]),
 }
 KEYWORDS = {
@@ -40,6 +42,8 @@ KEYWORDS = {
     "routines": {"routine", "routines"},
     "power": {"power", "shutdown", "lock", "sleep", "restart"},
     "extras": {"extras", "fun", "games", "jokes", "joke", "dice", "coin", "utilities"},
+    "online": {"online", "live", "lookup", "lookups", "currency", "exchange", "rates", "world", "clock"},
+    "reader": {"clipboard", "reading", "reader", "ocr", "summarize", "summaries", "copied"},
     "briefing": {"briefing", "briefings", "activity", "report", "reports"},
 }
 

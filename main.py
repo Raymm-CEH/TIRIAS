@@ -347,6 +347,11 @@ class TIRIASCore:
         self.intelligence = IntelligenceEngine(model=model if model is not None else LocalGGUFModel())
         self.conversation = conversation
         self.intent_router = intent_router
+        try:
+            from tirias.memory_context import install_memory_context
+            install_memory_context(self.conversation, lambda: self.memory)
+        except Exception as error:
+            self.audit(f"memory_context_unavailable {error}")
         self.executor = Executor(self)
         skill_manager = SkillManager()
         registered, errors = skill_manager.register_skill(ApplicationSkill())
