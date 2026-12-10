@@ -139,6 +139,11 @@ def notify(message, timeout=8000):
         pass
 
 
+from datetime import datetime as _dt
+from tirias import alive
+from tirias import camera as _camera
+
+
 def greeting_text(hour):
     """A butler's greeting that fits the time of day."""
     part = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
@@ -184,8 +189,16 @@ def run(args):
     model = load_model(args.model)
     mode = "DRY RUN (nothing is executed)" if args.dry_run else "live"
     print(f"Wake listener ready [{mode}]. Say the wake word. Ctrl+C to stop.")
+    def _on_camera_event(event):
+        words = _camera.describe(event)
+        if words:
+            notify(words, 8000)
+    _watcher = _camera.start_from_config(_on_camera_event)
+    if _watcher:
+        notify("Camera presence is ON (your webcam light is on). Frames are never saved.", 8000)
     if args.greeting == "butler" and not args.dry_run:
         core.speak_response(greeting_text(time.localtime().tm_hour))
+        alive.mark_seen(_dt.now())
 
     while True:
         stream, factor = open_stream(args.device)
@@ -195,7 +208,11 @@ def run(args):
             stream.stop()
             stream.close()
 
+        _now = _dt.now()
+        _gap = alive.minutes_since_seen(_now)
         print(f"\nWake word heard (score {score:.2f}). Listening for your command...")
+        if _gap is not None and _gap >= 180:
+            core.speak_response(alive.greeting(_now, _gap))  # welcome back after a long absence
         notify("Listening... say your command now", 9000)
         play_cue(listen_cue)  # blocking and short, so it is over before capture starts
         try:
@@ -212,7 +229,11 @@ def run(args):
         else:
             print(f'You said: "{transcript}"')
             if not args.dry_run:
-                keep, text = dispatch_voice_transcript(core, transcript)
+                special = alive.special_reply(transcript) if len(transcript.split()) <= 7 else None
+                if special:
+                    keep, text = True, special
+                else:
+                    keep, text = dispatch_voice_transcript(core, transcript)
                 print(f"TIRIAS > {text}")
                 core.speak_response(text)  # blocking; the mic is closed meanwhile
                 if not keep:
@@ -244,6 +265,32 @@ def run(args):
                     if not keep:
                         return
 
+        # ongoing chat: keep talking without the wake word while it is a conversation
+        _turns = 0
+        while (not args.dry_run and transcript and not core.pending and _turns < 6
+               and alive.is_chat(transcript, text)):
+            _turns += 1
+            notify("Go on, sir...", 4000)
+            play_cue(listen_cue)
+            try:
+                nxt = core.voice_input.listen_once()
+            except VoiceInputError as exc:
+                print(exc)
+                nxt = ""
+            if not nxt:
+                break
+            print(f'You said: "{nxt}"')
+            special = alive.special_reply(nxt) if len(nxt.split()) <= 7 else None
+            if special:
+                keep, text = True, special
+            else:
+                keep, text = dispatch_voice_transcript(core, nxt)
+            print(f"TIRIAS > {text}")
+            core.speak_response(text)
+            if not keep:
+                return
+            transcript = nxt
+        alive.mark_seen(_dt.now())
         model = load_model(args.model)  # fresh detector state after every wake
         time.sleep(args.cooldown)
 

@@ -87,7 +87,13 @@ Calm, intelligent, thoughtful, practical and dependable.
                 f"{message.strip()}"
             )
 
-        return self.provider.generate(
-            message=prompt,
-            instructions=self.instructions,
-        )
+        instructions = self.instructions
+        try:  # alive: time of day, mood and absence (nothing is stored)
+            from datetime import datetime
+            from tirias import alive
+            now = datetime.now()
+            instructions += "\n\nCURRENT SITUATION: " + alive.room_context(
+                now, alive.detect_mood(message), alive.minutes_since_seen(now))
+        except Exception:
+            pass
+        return self.provider.generate(message=prompt, instructions=instructions)

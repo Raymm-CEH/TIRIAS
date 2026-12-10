@@ -62,4 +62,4 @@ def test_respond_uses_the_personality(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     write(tmp_path, "Be dry.")
     ConversationEngine(provider=Recorder()).respond("hello there")
-    assert seen == ["Be dry."]
+    assert len(seen) == 1 and seen[0].startswith("Be dry.") and "CURRENT SITUATION" in seen[0]
